@@ -60,6 +60,42 @@ def sample_chars(pool, n_chars, seed):
     return out, total
 
 
+def utf8_len(text):
+    """Number of UTF-8 bytes in `text` (1 per English letter, 3 per Devanagari character)."""
+    return len(text.encode("utf-8"))
+
+
+def sample_bytes(pool, n_bytes, seed):
+    """Like sample_chars, but measures the text in UTF-8 BYTES instead of characters.
+
+    Uses the same random order of documents as sample_chars for the same seed. The last
+    document is cut at a character boundary (never inside a 3-byte Devanagari character), so
+    total_bytes can be up to 3 bytes under n_bytes but never over.
+    Returns (docs, total_bytes).
+    """
+    rng = np.random.default_rng(seed)
+    out, total = [], 0
+    for i in rng.permutation(len(pool)):
+        room = n_bytes - total
+        if room <= 0:
+            break
+        doc = pool[i]
+        size = utf8_len(doc)
+        if size <= room:
+            out.append(doc)
+            total += size
+        else:
+            cut = doc.encode("utf-8")[:room].decode("utf-8", errors="ignore")
+            out.append(cut)
+            total += utf8_len(cut)
+            break
+    random.Random(seed).shuffle(out)
+    return out, total
+
+
+UNITS = {"chars": (len, sample_chars), "bytes": (utf8_len, sample_bytes)}
+
+
 def train_bpe(docs, vocab_size, pattern_name=MAIN_PATTERN):
     """Byte-level BPE, the same family as GPT-4o and Llama 3 tokenizers (as in Experiment 1)."""
     tok = Tokenizer(models.BPE())
@@ -160,37 +196,69 @@ def mono_parity(ne_tokens, en_tokens):
     return ne_tokens / en_tokens
 
 
-def run_mono(pools, eval_sents, vocab_sizes, seeds, n_chars, csv_path, tok_dir=None,
-             patterns=(MAIN_PATTERN,), langs=("ne", "en", "hi")):
+def upgrade_results(done):
+    """Results CSVs written before byte matching existed have no `match_unit` / `train_target`
+    columns; those runs were all matched by characters. Add the columns so old and new rows can
+    be filtered the same way. Returns a new DataFrame."""
+    done = done.copy()
+    if done.empty:
+        return done
+    if "match_unit" not in done.columns:
+        done["match_unit"] = "chars"
+    if "train_target" not in done.columns:
+        done["train_target"] = done["train_chars"]
+    done["match_unit"] = done["match_unit"].fillna("chars")
+    done["train_target"] = done["train_target"].fillna(done["train_chars"])
+    return done
+
+
+def load_results(csv_path):
+    """Read a results CSV written by run_mono (old or new format)."""
+    import pandas as pd
+
+    return upgrade_results(pd.read_csv(csv_path))
+
+
+def run_mono(pools, eval_sents, vocab_sizes, seeds, n_train, csv_path, tok_dir=None,
+             patterns=(MAIN_PATTERN,), langs=("ne", "en", "hi"), unit="chars"):
     """Train one monolingual tokenizer per (language, vocab size, seed, pattern) and evaluate it
     on that language's FLORES sentences. Finished runs are read back from `csv_path` and skipped,
     so a disconnected Colab session can simply be re-run.
 
     pools:      {"ne": [docs], "en": [docs], "hi": [docs]}
     eval_sents: {"ne": [sentences], "en": [...], "hi": [...]}
-    n_chars:    training characters per language (identical for every language; if a pool is
-                smaller the run stops with ValueError instead of silently using less text).
+    n_train:    amount of training text per language, identical for every language, measured
+                in `unit`. If a pool is smaller the run stops with ValueError instead of silently
+                using less text.
+    unit:       "chars" (same number of characters per language) or "bytes" (same number of
+                UTF-8 bytes; a Devanagari character is 3 bytes, so Nepali gets fewer characters).
     """
     import os
     import time
 
     import pandas as pd
 
-    done = pd.read_csv(csv_path) if os.path.exists(csv_path) else pd.DataFrame()
+    if unit not in UNITS:
+        raise ValueError(f"unit must be one of {sorted(UNITS)}, not {unit!r}")
+    measure, sampler = UNITS[unit]
+    done = load_results(csv_path) if os.path.exists(csv_path) else pd.DataFrame()
     if tok_dir:
         os.makedirs(tok_dir, exist_ok=True)
     for lang in langs:
-        have = sum(len(d) for d in pools[lang])
-        if have < n_chars:
-            raise ValueError(f"Not enough {lang} text: have {have:,}, need {n_chars:,}. Lower n_chars.")
+        have = sum(measure(d) for d in pools[lang])
+        if have < n_train:
+            raise ValueError(f"Not enough {lang} text: have {have:,} {unit}, need {n_train:,}. "
+                             f"Lower n_train.")
 
     def finished(lang, vocab, seed, pattern):
         if done.empty:
             return False
         m = ((done["lang"] == lang) & (done["vocab_size"] == vocab) & (done["seed"] == seed)
-             & (done["pattern"] == pattern) & (done["train_chars"] == n_chars))
+             & (done["pattern"] == pattern) & (done["match_unit"] == unit)
+             & (done["train_target"] == n_train))
         return bool(m.any())
 
+    suffix = "" if unit == "chars" else f"_{unit}"
     for pattern in patterns:
         for vocab in vocab_sizes:
             for seed in seeds:
@@ -198,29 +266,37 @@ def run_mono(pools, eval_sents, vocab_sizes, seeds, n_chars, csv_path, tok_dir=N
                     if finished(lang, vocab, seed, pattern):
                         continue
                     start = time.time()
-                    docs, got = sample_chars(pools[lang], n_chars, seed)
+                    docs, _ = sampler(pools[lang], n_train, seed)
                     tok = train_bpe(docs, vocab, pattern)
                     row = {"lang": lang, "vocab_size": vocab, "seed": seed, "pattern": pattern,
-                           "train_chars": got, **evaluate_language(tok, eval_sents[lang]),
+                           "match_unit": unit, "train_target": n_train,
+                           "train_chars": sum(len(d) for d in docs),
+                           "train_bytes": sum(utf8_len(d) for d in docs),
+                           **evaluate_language(tok, eval_sents[lang]),
                            "devanagari_vocab": devanagari_vocab_size(tok),
                            "devanagari_letter_vocab": devanagari_letter_vocab_size(tok),
                            "roundtrip_failures": roundtrip_ok(tok, eval_sents[lang]),
                            "train_seconds": round(time.time() - start)}
                     if tok_dir and seed == seeds[0]:
-                        tok.save(os.path.join(tok_dir, f"mono_{lang}_{pattern}_v{vocab}.json"))
+                        tok.save(os.path.join(tok_dir, f"mono_{lang}_{pattern}_v{vocab}{suffix}.json"))
                     done = pd.concat([done, pd.DataFrame([row])], ignore_index=True)
                     done.to_csv(csv_path, index=False)
-                    print(f"{lang} v{vocab} seed {seed} [{pattern}]: "
+                    print(f"{lang} v{vocab} seed {seed} [{pattern}, {unit}]: "
                           f"{row['tokens_per_char']:.3f} tokens/char, "
                           f"{row['words_as_one_token']:.0%} words as 1 token ({row['train_seconds']}s)")
     return done
 
 
-def summarise(done, n_chars, pattern=MAIN_PATTERN):
-    """Mean and std over seeds per (language, vocab size), plus mono parity for Nepali vs English."""
+def summarise(done, n_train, pattern=MAIN_PATTERN, unit="chars"):
+    """Mean and std over seeds per (language, vocab size), plus mono parity for Nepali vs English,
+    for the runs matched by `unit` at `n_train`."""
     import pandas as pd
 
-    d = done[(done["pattern"] == pattern) & (done["train_chars"] == n_chars)]
+    done = upgrade_results(done)
+    if done.empty:
+        return pd.DataFrame(), pd.Series(dtype=float)
+    d = done[(done["pattern"] == pattern) & (done["match_unit"] == unit)
+             & (done["train_target"] == n_train)]
     cols = ["tokens", "tokens_per_char", "tokens_per_word", "words_as_one_token",
             "word_fertility", "devanagari_vocab", "devanagari_letter_vocab"]
     cols = [c for c in cols if c in d.columns]   # older CSVs lack devanagari_letter_vocab

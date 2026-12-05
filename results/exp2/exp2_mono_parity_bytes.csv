@@ -1,0 +1,4 @@
+vocab_size,mono_parity_ne_over_en
+8000,1.055
+16000,1.041
+32000,1.024
