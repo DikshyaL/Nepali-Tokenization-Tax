@@ -160,6 +160,8 @@ With the word-breaking rule, quadrupling Nepali's data barely helps, matching wh
 - **Narrow controlled setup:** one algorithm (byte-level BPE), one vocabulary size (32k), and a 20M-character training corpus, much smaller than production tokenizers use.
 - **Domain mismatch:** tokenizers were trained on Wikipedia but evaluated on FLORES news text. This affects all languages, and conclusions rely on comparisons between languages.
 - **Hindi fixed at 20%:** Hindi's share was never varied.
+- **Seed variation is understated:** each language's text pool holds only 1.3 times the text a run needs, so different seeds draw largely the same articles (in the largest runs, each seed uses about 77% of the pool). The ± values therefore show how much the random draw matters within one pool, not how much results would change with fresh text, and the real uncertainty is larger.
+- **Experiment 2 matches training text by characters, not bytes or words:** every monolingual tokenizer is trained on 6M characters. Characters are the closest unit to equal content here: Nepali's character premium is 0.96, against 2.57 for bytes and 0.85 for words (Part 1b). Because each Devanagari character takes 3 bytes in UTF-8, the Nepali tokenizer sees about 2.7 times as many bytes as the English one.
 - **Bytes are not information:** the byte premium overstates how long Nepali is, which is why the byte, character and word views are reported together.
 - **Word integrity is an approximate check:** it uses the first 400 sentences per language, and some tokenizers (for example Gemma 3, which also splits some English words) do not separate words cleanly.
 - **Untested explanation:** why Nepali is cheaper than Hindi with equal data is not yet established. One hypothesis is grammar: Hindi writes postpositions such as में and को as separate words, while Nepali attaches them (मा, को), letting them merge into words.
@@ -180,14 +182,40 @@ With the word-breaking rule, quadrupling Nepali's data barely helps, matching wh
 
 ---
 
-## Results files
+## Repository layout
+
+| Path | What it holds |
+|---|---|
+| `nepali_tokenization_tax.ipynb` | Part 1: the 11-tokenizer study and the byte, character and word premiums |
+| `experiment1_data_share.ipynb` | Part 2, Experiment 1: data share |
+| `experiment2_monolingual.ipynb` | Experiment 2: monolingual tokenizers |
+| `mono_tokenizer.py` | Code for Experiment 2, imported by its notebook |
+| `tests/` | Unit tests for `mono_tokenizer.py` (`python -m pytest tests -q`) |
+| `results/part1/` | Part 1 result tables (see below) |
+| `results/exp1/` | Experiment 1 result tables |
+| `results/exp2/` | Experiment 2 result tables |
+| `images/` | All charts |
+| `SETUP.md`, `requirements.txt` | How to run everything locally, with exact package versions |
+
+### Results files
+
+**Part 1** (`results/part1/`, produced by `nepali_tokenization_tax.ipynb`; not yet added to the repository):
 
 - `token_tax_results.csv`: parity, tokens per word, characters per token and bytes per token for every tokenizer and language
 - `nepali_hindi_ci.csv`: Nepali/Hindi ratio with 95% bootstrap intervals and a length-adjusted ratio
 - `pretokenizer_check.csv`: how each tokenizer splits a short Nepali phrase before merging
 - `word_integrity.csv`: share of words that stay whole after pre-tokenization
 - `unit_premiums.csv` and `excess_over_units.csv`: byte, character and word premiums, and each tokenizer's excess over them
-- `images/`: all charts
+
+**Experiment 1** (`results/exp1/`, produced by `experiment1_data_share.ipynb`; not yet added to the repository): `exp1_results.csv`, `exp1_summary.csv`, `exp1_ablation.csv`.
+
+**Experiment 2** (`results/exp2/`):
+
+- `exp2_results.csv`: one row per tokenizer (language, vocabulary size, seed, splitting rule)
+- `exp2_summary.csv`: mean ± std over 3 seeds per language and vocabulary size
+- `exp2_mono_parity.csv`: Nepali tokens under the Nepali tokenizer ÷ English tokens under the English tokenizer
+- `exp2_ablation.csv`: `keep_marks` against `gpt2_style` splitting for Nepali at 32k
+- `exp2_contamination.csv`: FLORES sentences found word for word in each training pool
 
 ---
 

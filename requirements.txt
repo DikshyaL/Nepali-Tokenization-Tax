@@ -1,0 +1,23 @@
+# Exact versions this project was tested with (Python 3.14.4, Linux).
+# Install with:  python -m pip install -r requirements.txt   (see SETUP.md)
+
+# Training and measuring tokenizers (Experiments 1 and 2)
+tokenizers==0.23.3
+numpy==2.5.5
+pandas==3.1.2
+scipy==1.18.1
+matplotlib==3.11.2
+datasets==5.2.0
+
+# Loading the 11 production tokenizers (Part 1, nepali_tokenization_tax.ipynb)
+# transformers only loads tokenizers here, so PyTorch is not needed.
+transformers==5.26.0
+tiktoken==0.14.0
+sentencepiece==0.2.3
+regex==2026.12.2
+
+# Tests and notebooks
+pytest==9.2.0
+jupyter==1.1.1
+nbconvert==7.17.2
+ipykernel==7.4.0

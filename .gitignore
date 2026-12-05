@@ -1,0 +1,18 @@
+# Experiment outputs (large; the small result tables are copied into results/)
+exp1_outputs/
+exp2_outputs/
+*.zip
+
+# FLORES-200 download (re-downloaded by the notebooks)
+flores200_dataset/
+flores200.tar.gz
+
+# Python and Jupyter clutter
+__pycache__/
+.ipynb_checkpoints/
+
+# Virtual environment (each person creates their own, see SETUP.md)
+.venv/
+
+# Files waiting to be removed by hand (never deleted automatically)
+_to_delete/

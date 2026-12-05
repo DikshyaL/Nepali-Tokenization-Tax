@@ -1,0 +1,12 @@
+tokenizer,Nepali words kept whole,Hindi words kept whole,English words kept whole,Nepali / Hindi
+Qwen3,0.085,0.111,0.961,1.0
+GPT-4 (cl100k),0.096,0.12,0.969,1.0
+GLM-4.5,0.096,0.12,0.969,1.0
+Llama 3.2,0.096,0.12,0.969,1.02
+Gemma 3,0.895,0.921,0.892,1.17
+Mistral Small 3.1,0.963,0.977,0.961,1.19
+Mistral Nemo,0.963,0.977,0.961,1.19
+Kimi K2,0.974,0.985,0.976,1.02
+Llama 4,0.974,0.985,0.976,1.11
+GPT-4o (o200k),0.974,0.985,0.976,1.03
+DeepSeek-V3,0.976,0.985,0.969,1.06
