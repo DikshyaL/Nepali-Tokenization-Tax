@@ -19,11 +19,11 @@ The central question: Nepali and Hindi share the Devanagari script and almost th
 
 **2. UTF-8 sets a starting gap, and the tokenizer decides how much of it is paid.** Each Devanagari character takes 3 bytes in UTF-8 and each English letter takes 1. The Nepali *byte premium* (bytes needed relative to English for the same content) is **2.57**, the same as Hindi's 2.56. For identical text and bytes, Nepali's token ratio ranges from 1.53 to 4.77 across tokenizers, so the tokenizer, not the encoding alone, drives the difference. Measured in bytes, Gemma 3, GPT-4o, Llama 4 and Mistral beat the byte premium; measured in **characters**, no tokenizer does, because a Devanagari character takes three bytes but is not three times the information.
 
-**3. Mechanism 1, the splitting rule.** Before learning their vocabulary, tokenizers cut text into chunks with a fixed rule (pre-tokenization). Some rules keep only Unicode *letters* together, but Devanagari vowel signs (matras such as ा and े) are Unicode *marks*, so these rules cut words at their vowel signs. In GPT-4 (cl100k), Llama 3.2, GLM-4.5 and Qwen3, only **8.5% to 9.6%** of Nepali words reach the tokenizer whole, against **89.5% to 97.6%** in the other seven. In those four, Nepali and Hindi cost the same (ratio 0.997 to 1.023). The rule caps what merges can learn, while the vocabulary decides the level: Llama 3.2 costs 2.59 for Nepali against 4.77 for GPT-4.
+**3. Mechanism 1, the splitting rule.** Before learning their vocabulary, tokenizers cut text into chunks with a fixed rule (pre-tokenization). Some rules keep only Unicode *letters* together, but Devanagari vowel signs (matras such as ा and े) are Unicode *marks*, so these rules cut words at their vowel signs. In GPT-4 (cl100k), Llama 3.2, GLM-4.5 and Qwen3, only **8.5% to 9.6%** of Nepali words reach the tokenizer whole, against **89.5% to 97.6%** in the other seven. In those four, Nepali and Hindi cost the same (ratio 0.997 to 1.023). The rule caps what merges can learn, while the vocabulary decides the level: Llama 3.2 costs 2.59 for Nepali against 4.77 for GPT-4. This confirms earlier work by Regmi et al. (2026) and Chaudhary (2026) and is not a new result (see Related work).
 
-**4. Mechanism 2, data share.** When the splitting rule keeps words whole, a language's cost depends on how much of it the tokenizer saw during training. In a controlled experiment, increasing Nepali's share of the training data **caused** its token count to fall by **37%**, with the first 1% of data alone removing **19%**.
+**4. Mechanism 2, data share.** The splitting rule sets a floor on the cost, and once words stay whole, data share sets the level (as Regmi et al., 2026, also found): a language's cost then depends on how much of it the tokenizer saw during training. In a controlled experiment, increasing Nepali's share of the training data **caused** its token count to fall by **37%**, with the first 1% of data alone removing **19%**.
 
-**5. With equal data, Nepali is cheaper than Hindi.** Given the same amount of training data, Nepali needs fewer tokens than Hindi (ratio 0.88). In the seven production tokenizers that keep words whole, Nepali costs about 2% to 19% more than Hindi, so that gap reflects how little Nepali they were trained on, not anything inherent to the language.
+**5. With equal data, Nepali is cheaper than Hindi.** Given the same amount of training data, Nepali needs fewer tokens than Hindi (ratio 0.88). In the seven production tokenizers that keep words whole, Nepali costs about 2% to 19% more than Hindi, which is consistent with how little Nepali they were trained on. The script sets the floor through the splitting rule; data share sets the level above it.
 
 ---
 
@@ -155,13 +155,56 @@ With the word-breaking rule, quadrupling Nepali's data barely helps, matching wh
 
 ---
 
+## Experiment 2: what if Nepali gets the whole vocabulary?
+
+Experiment 1 shared one vocabulary between three languages. Here each language gets a tokenizer of its own, so no other language competes for vocabulary slots.
+
+**Setup:**
+
+- Training text: Wikipedia, the same amount for Nepali, English and Hindi. Main run: **6M characters per language** (the amount of Nepali in Experiment 1's 30% tokenizer). Check: **6M UTF-8 bytes per language** (see below).
+- Algorithm: byte-level BPE with the words-whole splitting rule, as in Experiment 1
+- Vocabulary sizes 8k, 16k and 32k, 3 seeds each: 27 tokenizers matched by characters, 27 matched by bytes, plus one splitting-rule ablation
+- Evaluation: the same 2,009 FLORES-200 sentences; none of them appear word for word in the training text
+- Code: `mono_tokenizer.py` (unit-tested in `tests/`) and `experiment2_monolingual.ipynb`; results in `results/exp2/`
+
+**Results, matched by characters** (averages over 3 seeds). Each language is measured with **its own** tokenizer, so the ratios compare two different tokenizers and are not the same as the parity numbers above.
+
+| Vocabulary | Nepali tokens per character | Hindi tokens per character | English tokens per character | Nepali ÷ English tokens | Nepali ÷ Hindi tokens | Nepali words as one token |
+|---:|---:|---:|---:|---:|---:|---:|
+| 8k | 0.278 | 0.289 | 0.258 | 1.038 | 0.929 | 56.0% |
+| 16k | 0.246 | 0.263 | 0.231 | 1.024 | 0.902 | 65.5% |
+| 32k | 0.224 | 0.247 | 0.216 | 1.000 | 0.876 | 72.9% |
+
+**Byte-matched check.** Matching by characters gives the Nepali tokenizer about 2.7 times as many UTF-8 bytes as the English one, because each Devanagari character takes 3 bytes. To test whether the result depends on that choice, every tokenizer was trained again on the same number of **bytes** (6M per language). Nepali then gets 2.28M characters and Hindi 2.37M, against 5.98M for English.
+
+| Vocabulary | Nepali tokens per character | Hindi tokens per character | English tokens per character | Nepali ÷ English tokens | Nepali ÷ Hindi tokens | Nepali words as one token |
+|---:|---:|---:|---:|---:|---:|---:|
+| 8k | 0.283 | 0.291 | 0.258 | 1.055 | 0.937 | 55.1% |
+| 16k | 0.250 | 0.266 | 0.232 | 1.041 | 0.909 | 64.1% |
+| 32k | 0.229 | 0.251 | 0.216 | 1.024 | 0.883 | 70.8% |
+
+With 62% fewer characters of training text, Nepali needs only 2.3% more tokens at 32k (56,812 against 55,517), and every comparison keeps the same direction.
+
+**Splitting-rule ablation** (Nepali, 32k, seed 0, matched by characters): the words-whole rule needs 55,515 tokens; the word-breaking rule needs 172,175 and keeps only 8.2% of words whole.
+
+![Experiment 2: tokens per Nepali character by vocabulary size](images/exp2_tokens_per_char.png)
+
+**What it shows:**
+
+- **With its own vocabulary, Nepali costs about the same as English.** At 32k, Nepali ÷ English tokens is 1.00 to 1.02: 1.000 matched by characters and 1.024 matched by bytes. This suggests that, once words stay whole, much of the tax in production tokenizers comes from how they are trained rather than from the language itself.
+- **Nepali stays cheaper than Hindi** at every vocabulary size: 0.876 to 0.929 matched by characters and 0.883 to 0.937 matched by bytes, in line with Experiment 1's equal-data result (0.879).
+- **A Nepali-only 16k vocabulary costs about the same as the shared 32k one.** A Nepali-only 16k tokenizer costs about the same as Experiment 1's shared 32k tokenizer with 30% Nepali: 0.246 vs 0.245 tokens per Nepali character, matched by characters (0.250 by bytes).
+- **The splitting rule still matters with a whole vocabulary:** breaking words at vowel signs costs about three times as many tokens, consistent with Regmi et al. (2026).
+
+---
+
 ## Limitations
 
 - **Narrow controlled setup:** one algorithm (byte-level BPE), one vocabulary size (32k), and a 20M-character training corpus, much smaller than production tokenizers use.
 - **Domain mismatch:** tokenizers were trained on Wikipedia but evaluated on FLORES news text. This affects all languages, and conclusions rely on comparisons between languages.
 - **Hindi fixed at 20%:** Hindi's share was never varied.
-- **Seed variation is understated:** each language's text pool holds only 1.3 times the text a run needs, so different seeds draw largely the same articles (in the largest runs, each seed uses about 77% of the pool). The ± values therefore show how much the random draw matters within one pool, not how much results would change with fresh text, and the real uncertainty is larger.
-- **Experiment 2 matches training text by characters, not bytes or words:** every monolingual tokenizer is trained on 6M characters. Characters are the closest unit to equal content here: Nepali's character premium is 0.96, against 2.57 for bytes and 0.85 for words (Part 1b). Because each Devanagari character takes 3 bytes in UTF-8, the Nepali tokenizer sees about 2.7 times as many bytes as the English one.
+- **Seed variation is understated:** each language's text pool holds only 1.3 times the text a run needs, so different seeds draw largely the same articles (in the largest runs, each seed uses about 77% of the pool). The ± values therefore show how much the random draw matters within one pool, not how much results would change with fresh text, and the real uncertainty is larger. Experiment 2's seeds also draw overlapping text, so its standard deviations understate real variation too.
+- **Experiment 2's main results match training text by characters:** every monolingual tokenizer is trained on 6M characters. Characters are the closest unit to equal content here: Nepali's character premium is 0.96, against 2.57 for bytes and 0.85 for words (Part 1b). Because each Devanagari character takes 3 bytes in UTF-8, the Nepali tokenizer sees about 2.7 times as many bytes as the English one. A byte-matched run (6M bytes per language) checks this choice and gives the same direction for every comparison, with Nepali ÷ English at 32k moving from 1.000 to 1.024. Matching by words was not tested.
 - **Bytes are not information:** the byte premium overstates how long Nepali is, which is why the byte, character and word views are reported together.
 - **Word integrity is an approximate check:** it uses the first 400 sentences per language, and some tokenizers (for example Gemma 3, which also splits some English words) do not separate words cleanly.
 - **Untested explanation:** why Nepali is cheaper than Hindi with equal data is not yet established. One hypothesis is grammar: Hindi writes postpositions such as में and को as separate words, while Nepali attaches them (मा, को), letting them merge into words.
@@ -173,10 +216,9 @@ With the word-breaking rule, quadrupling Nepali's data barely helps, matching wh
 
 ## Next steps
 
-- A monolingual Nepali tokenizer, following the design of Arnett et al. (2025), to compare with the multilingual ones.
 - A small morphological-alignment check on the Nepali UD treebank (UD_Nepali-BK has only 69 sentences, so this would be exploratory).
 - Robustness checks: a larger vocabulary (64k) and a different Hindi share.
-- **Experiment 2:** extend an existing LLM tokenizer with Nepali-specific tokens and measure how much the tax drops.
+- **Experiment 3:** extend an existing LLM tokenizer with Nepali-specific tokens and measure how much the tax drops.
 - Test whether a higher tokenization tax goes along with lower translation quality, and which evaluation metrics are reliable for Nepali.
 - Romanized Nepali and Nepali–English code-mixed text.
 
@@ -199,7 +241,7 @@ With the word-breaking rule, quadrupling Nepali's data barely helps, matching wh
 
 ### Results files
 
-**Part 1** (`results/part1/`, produced by `nepali_tokenization_tax.ipynb`; not yet added to the repository):
+**Part 1** (`results/part1/`, produced by `nepali_tokenization_tax.ipynb`):
 
 - `token_tax_results.csv`: parity, tokens per word, characters per token and bytes per token for every tokenizer and language
 - `nepali_hindi_ci.csv`: Nepali/Hindi ratio with 95% bootstrap intervals and a length-adjusted ratio
@@ -207,13 +249,15 @@ With the word-breaking rule, quadrupling Nepali's data barely helps, matching wh
 - `word_integrity.csv`: share of words that stay whole after pre-tokenization
 - `unit_premiums.csv` and `excess_over_units.csv`: byte, character and word premiums, and each tokenizer's excess over them
 
-**Experiment 1** (`results/exp1/`, produced by `experiment1_data_share.ipynb`; not yet added to the repository): `exp1_results.csv`, `exp1_summary.csv`, `exp1_ablation.csv`.
+**Experiment 1** (`results/exp1/`, produced by `experiment1_data_share.ipynb`): `exp1_results.csv`, `exp1_summary.csv`, `exp1_ablation.csv`.
 
 **Experiment 2** (`results/exp2/`):
 
-- `exp2_results.csv`: one row per tokenizer (language, vocabulary size, seed, splitting rule)
-- `exp2_summary.csv`: mean ± std over 3 seeds per language and vocabulary size
-- `exp2_mono_parity.csv`: Nepali tokens under the Nepali tokenizer ÷ English tokens under the English tokenizer
+- `exp2_results.csv`: one row per tokenizer (language, vocabulary size, seed, splitting rule, matching unit)
+- `exp2_summary.csv` and `exp2_summary_bytes.csv`: mean ± std over 3 seeds per language and vocabulary size, matched by characters and by bytes
+- `exp2_mono_parity.csv` and `exp2_mono_parity_bytes.csv`: Nepali tokens under the Nepali tokenizer ÷ English tokens under the English tokenizer, matched by characters and by bytes
+- `exp2_chars_vs_bytes.csv`: the two Experiment 2 tables side by side
+- `exp1_nepali_reference.csv`: the Experiment 1 tokenizers (seed 0) measured the same way, for comparison
 - `exp2_ablation.csv`: `keep_marks` against `gpt2_style` splitting for Nepali at 32k
 - `exp2_contamination.csv`: FLORES sentences found word for word in each training pool
 
@@ -229,6 +273,35 @@ Everything runs in [Google Colab](https://colab.research.google.com/) for free, 
 
 ---
 
+## Related work and what this project adds
+
+Several 2026 preprints studied the same problem while this project was in progress. I found them after my own measurements were done. My Finding 3 (the splitting rule) confirms theirs and is not a new result.
+
+**Pre-tokenization and Devanagari.**
+
+- Regmi, Pudasaini and Pun (2026, arXiv:2608.26449, preprint) show that the GPT-2 word pattern `\p{L}+` splits words in abugida scripts (scripts that write vowels as marks on consonants) at every vowel sign. They prove a training-free lower bound on tokens per word, and test 26 languages. For Nepali they train matched tokenizers from scratch that differ only in this rule: 4.78 versus 1.58 tokens per word. They also sweep the Nepali share of the training data from 5% to 95%. Under the letters-only rule, Nepali fertility barely moves (4.84 to 4.76). Under the mark-aware rule it falls (1.97 to 1.47). Their setup is bilingual (English plus one language).
+- Chaudhary (2026, arXiv:2610.33016, preprint) audits 24 distinct released tokenizers, shows that for Llama-3 and Qwen3 no number of added merges brings Nepali below about 2.2 times English, and tests a regex repair in continued pretraining of Llama-3.2-1B and Qwen3-0.6B. In his setting the original tokenizer still gave the lowest held-out Nepali bits per byte.
+- Velayuthan and Sarveswaran (COLING 2025) found earlier that pre-tokenization breaks Tamil, Sinhala and Hindi.
+
+**Cost, fairness and what compression means.**
+
+- Petrov et al. (NeurIPS 2023) and Ahia et al. (EMNLP 2023) quantified how much more some languages pay per token.
+- Arnett et al. (NeurIPS 2025, "Explaining and Mitigating Crosslingual Tokenizer Inequities") study the causes across many languages.
+- Schmidt et al. (EMNLP 2024) and Zouhar et al. (ACL 2023) argue that fewer tokens does not by itself mean a better model. This project therefore reports **cost** (tokens, and so price, context length and speed) and makes no claim about model quality.
+
+**Agreement with earlier measurements.** My premiums match Chaudhary's audit to about 0.01 for the tokenizers we share. Examples: Gemma 3 1.53, Llama 4 1.83, Qwen 4.42. He uses FLORES-200 devtest only (1,012 sentences); I use dev and devtest together (2,009).
+
+**What this project adds.** These points were not covered in the papers above as far as I could find. I have not searched exhaustively.
+
+- A data-share experiment with realistic low shares (0% to 30% Nepali), a fixed Hindi share, three seeds per setting, and an unseen-language control (Marathi). Regmi et al. state that their 50/50 setups are optimistic for realistic mixtures.
+- A direct Nepali-versus-Hindi comparison, including the equal-data case.
+- A breakdown of the cost gap into the byte, character and word premiums, with the excess beyond each, for every tokenizer.
+- The share of words that survive pre-tokenization whole, for each tokenizer.
+
+**Limits that matter for these comparisons.** My training runs are small (20M characters per tokenizer, 32k vocabulary) and my seeds draw overlapping text, so the error bars understate sampling variation. I did not train language models, so nothing here shows better quality.
+
+---
+
 ## References
 
 - Petrov, A., La Malfa, E., Torr, P. H. S., & Bibi, A. (2023). *Language Model Tokenizers Introduce Unfairness Between Languages.* NeurIPS 2023.
@@ -236,6 +309,11 @@ Everything runs in [Google Colab](https://colab.research.google.com/) for free, 
 - Arnett, C., Chang, T. A., Biderman, S., & Bergen, B. K. (2025). *Explaining and Mitigating Crosslingual Tokenizer Inequities.* NeurIPS 2025. (Defines the byte premium.)
 - Arnett, C., Hudspeth, M., & O'Connor, B. (2025). *Evaluating Morphological Alignment of Tokenizers in 70 Languages.* ICML 2025 Tokenization Workshop.
 - Hudspeth, M., Burns, P. J., & O'Connor, B. (2026). *Contextual morphologically-guided tokenization for Latin encoder models.* EACL 2026.
+- Regmi, Pudasaini, & Pun (2026). *Vowel Signs Are Not Letters: A Pre-tokenization Ceiling on Multilingual Tokenizer Fertility.* arXiv:2608.26449. **Preprint.**
+- Chaudhary, A. (2026). *Merge-Based Vocabulary Extension Stalls at the Pre-Tokenizer: An English-Preserving Repair for Nepali, Tested in Continued Pretraining.* arXiv:2610.33016. **Preprint.**
+- Velayuthan, M., & Sarveswaran, K. (2025). *Egalitarian Language Representation in Language Models: It All Begins with Tokenizers.* COLING 2025.
+- Schmidt, C. W., Reddy, V., Zhang, H., Alameddine, A., Uzan, O., Pinter, Y., & Tanner, C. (2024). *Tokenization Is More Than Compression.* EMNLP 2024.
+- Zouhar, V., Meister, C., Gastaldi, J. L., Du, L., Sachan, M., & Cotterell, R. (2023). *Tokenization and the Noiseless Channel.* ACL 2023.
 - Rust, P., Pfeiffer, J., Vulić, I., Ruder, S., & Gurevych, I. (2021). *How Good is Your Tokenizer? On the Monolingual Performance of Multilingual Language Models.* ACL 2021.
 - NLLB Team (2022). *No Language Left Behind: Scaling Human-Centered Machine Translation.* (Source of FLORES-200.)
 
